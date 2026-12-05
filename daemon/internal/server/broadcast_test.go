@@ -52,14 +52,16 @@ func TestBroadcastClientsContinuesAfterFailure(t *testing.T) {
 
 func TestBroadcastDoesNotHoldLockWhileWriting(t *testing.T) {
 	server := &WebSocketServer{clients: make(map[clientWriter]struct{})}
-	done := make(chan struct{})
+	acquired := make(chan bool, 1)
 	client := &fakeClient{
 		onWrite: func() {
-			// If broadcast still holds server.mu during I/O, this deadlocks
-			// and the test times out instead of returning.
-			server.mu.Lock()
-			server.mu.Unlock()
-			close(done)
+			// If broadcast still holds server.mu during I/O, TryLock fails.
+			ok := server.mu.TryLock()
+			if ok {
+				_ = len(server.clients)
+				server.mu.Unlock()
+			}
+			acquired <- ok
 		},
 	}
 	server.clients[client] = struct{}{}
@@ -67,8 +69,11 @@ func TestBroadcastDoesNotHoldLockWhileWriting(t *testing.T) {
 	go server.broadcast([]byte(`{"ok":true}`))
 
 	select {
-	case <-done:
+	case ok := <-acquired:
+		if !ok {
+			t.Fatal("broadcast held the server lock while writing to a client")
+		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("broadcast held the server lock while writing to a client")
+		t.Fatal("broadcast did not finish writing to the client")
 	}
 }
