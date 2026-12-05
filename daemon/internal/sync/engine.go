@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/synca/daemon/internal/atomicfile"
 	"github.com/synca/daemon/internal/config"
 	"github.com/synca/daemon/internal/conflicts"
 	"github.com/synca/daemon/internal/drive"
@@ -1329,7 +1330,7 @@ func (e *Engine) saveState() {
 		log.Warn().Err(err).Msg("Failed to marshal sync state")
 		return
 	}
-	if err := os.WriteFile(e.stateFile, data, 0600); err != nil {
+	if err := atomicfile.Write(e.stateFile, data, 0600); err != nil {
 		log.Warn().Err(err).Msg("Failed to save sync state")
 	}
 }

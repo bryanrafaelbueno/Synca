@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/synca/daemon/internal/atomicfile"
 )
 
 type ProxyMode string
@@ -131,7 +133,7 @@ func (c *Config) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(c.configPath, data, 0600)
+	return atomicfile.Write(c.configPath, data, 0600)
 }
 
 func (c *Config) AddWatchPath(path string) {
