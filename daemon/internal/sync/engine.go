@@ -281,7 +281,9 @@ func (e *Engine) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			close(e.queue)
+			// Do not close e.queue here: fullSync and pollRemote may still be
+			// selecting on a send when cancellation arrives, and a send on a
+			// closed channel panics. Workers stop on ctx instead.
 			wg.Wait()
 			e.saveState()
 			return nil
@@ -303,11 +305,16 @@ func (e *Engine) Run(ctx context.Context) error {
 }
 
 func (e *Engine) worker(ctx context.Context) {
-	for item := range e.queue {
-		if ctx.Err() != nil {
+	for {
+		select {
+		case <-ctx.Done():
 			return
+		case item := <-e.queue:
+			if ctx.Err() != nil {
+				return
+			}
+			e.handleEvent(ctx, item.event)
 		}
-		e.handleEvent(ctx, item.event)
 	}
 }
 
