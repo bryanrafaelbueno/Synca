@@ -1,6 +1,9 @@
 package config
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // SyncMode defines the synchronisation direction for a watched folder.
 type SyncMode int
@@ -31,26 +34,34 @@ func (m SyncMode) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m.String())
 }
 
-// UnmarshalJSON deserialises a JSON string into a SyncMode.
+// UnmarshalJSON deserialises a JSON string into a SyncMode. Unknown values
+// fail closed instead of silently enabling two-way writes.
 func (m *SyncMode) UnmarshalJSON(data []byte) error {
 	var s string
 	if err := json.Unmarshal(data, &s); err != nil {
 		return err
 	}
-	*m = ParseSyncMode(s)
+	mode, err := ParseSyncModeStrict(s)
+	if err != nil {
+		return err
+	}
+	*m = mode
 	return nil
 }
 
-// ParseSyncMode converts a string to SyncMode, defaulting to ModeTwoWay for
-// unrecognised values. This guarantees backward compatibility with older configs.
-func ParseSyncMode(s string) SyncMode {
+// ParseSyncModeStrict converts a string to SyncMode and rejects unknown values.
+// A typo in persisted config or a protocol message must never change the sync
+// direction silently.
+func ParseSyncModeStrict(s string) (SyncMode, error) {
 	switch s {
+	case "two_way":
+		return ModeTwoWay, nil
 	case "upload_only":
-		return ModeUploadOnly
+		return ModeUploadOnly, nil
 	case "download_only":
-		return ModeDownloadOnly
+		return ModeDownloadOnly, nil
 	default:
-		return ModeTwoWay
+		return ModeTwoWay, fmt.Errorf("unknown sync mode %q", s)
 	}
 }
 

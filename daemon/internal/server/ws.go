@@ -220,7 +220,11 @@ func (s *WebSocketServer) handleCommand(sconn *SafeConn, msg []byte) {
 			s.writeWSError(sconn, "folder path is missing")
 			return
 		}
-		mode := config.ParseSyncMode(in.Mode)
+		mode, err := parseCommandMode(in.Mode)
+		if err != nil {
+			s.writeWSError(sconn, err.Error())
+			return
+		}
 		if err := s.engine.AddWatchRootWithMode(context.Background(), in.Path, mode); err != nil {
 			s.writeWSError(sconn, err.Error())
 			return
@@ -234,7 +238,11 @@ func (s *WebSocketServer) handleCommand(sconn *SafeConn, msg []byte) {
 			s.writeWSError(sconn, "folder path is missing")
 			return
 		}
-		mode := config.ParseSyncMode(in.Mode)
+		mode, err := parseCommandMode(in.Mode)
+		if err != nil {
+			s.writeWSError(sconn, err.Error())
+			return
+		}
 		if err := s.engine.UpdateWatchMode(in.Path, mode); err != nil {
 			s.writeWSError(sconn, err.Error())
 			return
@@ -286,6 +294,16 @@ func (s *WebSocketServer) handleCommand(sconn *SafeConn, msg []byte) {
 			}
 		}()
 	}
+}
+
+// parseCommandMode keeps the old "mode omitted means two-way" behavior while
+// rejecting explicitly invalid modes. Silently accepting a typo here would
+// change the direction of writes for a watched root.
+func parseCommandMode(raw string) (config.SyncMode, error) {
+	if strings.TrimSpace(raw) == "" {
+		return config.ModeTwoWay, nil
+	}
+	return config.ParseSyncModeStrict(raw)
 }
 
 func (s *WebSocketServer) handleStatus(w http.ResponseWriter, r *http.Request) {
