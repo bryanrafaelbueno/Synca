@@ -111,8 +111,32 @@ func NewWebSocketServer(engine *syncengine.Engine, cancel context.CancelFunc) *W
 	return s
 }
 
+// validateListenAddr keeps the daemon control API on loopback. A config or
+// environment mistake must not expose file-manipulation commands to the LAN.
+func validateListenAddr(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid daemon address %q: %w", addr, err)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if host == "" {
+		return fmt.Errorf("daemon address %q must specify a loopback host", addr)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("daemon address %q is not loopback", addr)
+	}
+	return nil
+}
+
 // Start begins listening on addr
 func (s *WebSocketServer) Start(addr string) error {
+	if err := validateListenAddr(addr); err != nil {
+		return err
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/status", s.handleStatus)
