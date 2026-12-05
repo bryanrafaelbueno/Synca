@@ -39,11 +39,12 @@ type Conflict struct {
 type Detector struct {
 	conflictDir string
 	strategy    ConflictStrategy
+	now         func() time.Time
 }
 
 func NewDetector(conflictDir string, strategy ConflictStrategy) *Detector {
 	_ = os.MkdirAll(conflictDir, 0755)
-	return &Detector{conflictDir: conflictDir, strategy: strategy}
+	return &Detector{conflictDir: conflictDir, strategy: strategy, now: time.Now}
 }
 
 // HasConflict returns true if the local file has changed since last sync
@@ -81,8 +82,8 @@ func (d *Detector) Resolve(c *Conflict) (uploadPath string, localReplaced bool, 
 func (d *Detector) keepBoth(c *Conflict) (string, bool, error) {
 	ext := filepath.Ext(c.LocalPath)
 	base := c.LocalPath[:len(c.LocalPath)-len(ext)]
-	ts := time.Now().Format("2006-01-02 15-04-05")
-	conflictPath := fmt.Sprintf("%s (conflicted copy %s)%s", base, ts, ext)
+	ts := d.now().Format("2006-01-02 15-04-05")
+	conflictPath := uniquePath(fmt.Sprintf("%s (conflicted copy %s)%s", base, ts, ext))
 
 	log.Warn().
 		Str("original", c.LocalPath).
@@ -93,11 +94,29 @@ func (d *Detector) keepBoth(c *Conflict) (string, bool, error) {
 		return "", false, err
 	}
 
-	// Also save a copy to the dedicated conflicts dir for visibility
-	conflictBackup := filepath.Join(d.conflictDir, filepath.Base(conflictPath))
+	// Also save a copy to the dedicated conflicts dir for visibility. Use a
+	// unique name there as well so two conflicts in the same second cannot
+	// overwrite each other's backup.
+	conflictBackup := uniquePath(filepath.Join(d.conflictDir, filepath.Base(conflictPath)))
 	_ = copyFile(c.LocalPath, conflictBackup)
 
 	return conflictPath, false, nil
+}
+
+// uniquePath returns path if it does not exist yet. Otherwise it appends a
+// numeric suffix before the extension until it finds an unused name.
+func uniquePath(path string) string {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return path
+	}
+	ext := filepath.Ext(path)
+	base := path[:len(path)-len(ext)]
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)
+		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+			return candidate
+		}
+	}
 }
 
 func (d *Detector) newerWins(c *Conflict) (string, bool, error) {
