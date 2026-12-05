@@ -2,6 +2,8 @@ package drive
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -126,26 +128,87 @@ func (c *Client) UploadFile(ctx context.Context, localPath, remoteName, parentID
 	return driveFileToFile(result), nil
 }
 
-// DownloadFile downloads a Drive file to local disk.
+// DownloadFile downloads a Drive file to local disk without additional
+// verification. Callers that already know the remote metadata should use
+// DownloadFileVerified so a truncated or corrupt response cannot replace a
+// good local file.
 func (c *Client) DownloadFile(ctx context.Context, fileID, destPath string) error {
+	return c.DownloadFileVerified(ctx, fileID, destPath, "", 0)
+}
+
+// DownloadFileVerified stages a download in the destination directory and only
+// replaces destPath after the expected size and MD5 (when provided) match.
+func (c *Client) DownloadFileVerified(ctx context.Context, fileID, destPath, expectedMD5 string, expectedSize int64) error {
 	resp, err := c.svc.Files.Get(fileID).Context(ctx).Download()
 	if err != nil {
 		return fmt.Errorf("drive.Download(%s): %w", fileID, err)
 	}
 	defer resp.Body.Close()
 
-	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-		return err
+	return writeDownload(destPath, resp.Body, expectedMD5, expectedSize)
+}
+
+// writeDownload writes src to a temporary sibling of destPath, verifies the
+// expected size and checksum, then atomically renames it over destPath. On any
+// failure the previous destination is left untouched and the temporary file is
+// removed.
+func writeDownload(destPath string, src io.Reader, expectedMD5 string, expectedSize int64) error {
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("create download directory: %w", err)
 	}
 
-	dest, err := os.Create(destPath)
+	mode := os.FileMode(0644)
+	if info, err := os.Stat(destPath); err == nil {
+		mode = info.Mode().Perm()
+	}
+
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(destPath)+".part-*")
 	if err != nil {
-		return err
+		return fmt.Errorf("create temporary download: %w", err)
 	}
-	defer dest.Close()
+	tmpName := tmp.Name()
+	removeTemp := true
+	defer func() {
+		if removeTemp {
+			_ = os.Remove(tmpName)
+		}
+	}()
 
-	_, err = io.Copy(dest, resp.Body)
-	return err
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temporary download: %w", err)
+	}
+
+	hasher := md5.New()
+	written, err := io.Copy(io.MultiWriter(tmp, hasher), src)
+	if err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("download data: %w", err)
+	}
+	if expectedSize > 0 && written != expectedSize {
+		_ = tmp.Close()
+		return fmt.Errorf("download size mismatch: got %d bytes, want %d", written, expectedSize)
+	}
+	if expectedMD5 != "" {
+		got := hex.EncodeToString(hasher.Sum(nil))
+		if !strings.EqualFold(got, expectedMD5) {
+			_ = tmp.Close()
+			return fmt.Errorf("download checksum mismatch: got %s, want %s", got, expectedMD5)
+		}
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temporary download: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temporary download: %w", err)
+	}
+	if err := os.Rename(tmpName, destPath); err != nil {
+		return fmt.Errorf("replace %s: %w", destPath, err)
+	}
+	removeTemp = false
+	return nil
 }
 
 // DeleteFile moves a file to trash.

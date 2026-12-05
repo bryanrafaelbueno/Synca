@@ -686,7 +686,7 @@ func (e *Engine) downloadRemoteFiles(ctx context.Context, watchRoot string) {
 		log.Info().Str("file", rf.Name).Str("dest", localPath).Msg("Downloading from Drive")
 		e.setStatus(localPath, StatusInitializing, "")
 
-		if err := e.drive.DownloadFile(ctx, rf.ID, localPath); err != nil {
+		if err := e.drive.DownloadFileVerified(ctx, rf.ID, localPath, rf.MD5, rf.Size); err != nil {
 			e.RecordNetworkError(err)
 			log.Error().Err(err).Str("file", rf.Name).Msg("Download failed")
 			e.setStatus(localPath, StatusError, err.Error())
