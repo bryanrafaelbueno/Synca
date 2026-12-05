@@ -151,9 +151,8 @@ jobs:
           go-version: "1.26"
 
       - name: Secret scan (gitleaks)
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: daemon
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 detect --source .. --verbose --redact --no-banner
 
       - name: Workflow lint (actionlint)
         run: |
