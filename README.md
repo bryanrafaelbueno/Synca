@@ -251,7 +251,7 @@ If you are setting up Synca on a new machine, follow this checklist to ensure yo
 
 ### 1. Core Prerequisites
 The following compilers and runtimes must be installed on your system. CI pins the same versions; a mismatch is a release gate failure (see `scripts/check-versions.sh`):
-- **Go 1.25+**: [Download Go](https://go.dev/dl/)
+- **Go 1.26+**: [Download Go](https://go.dev/dl/)
 - **Rust 1.96.0** (pinned; newer stable may work but the pinned version is the CI baseline): [Install Rust](https://rustup.rs/)
 - **Node.js 24 & NPM**: [Download Node.js](https://nodejs.org/)
 

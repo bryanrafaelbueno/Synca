@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           cache-dependency-path: daemon/go.sum
 
       - name: Format check
@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           cache-dependency-path: daemon/go.sum
 
       # Tauri's build script (externalBin) fails if the Go sidecar does not
@@ -148,7 +148,7 @@ jobs:
 
       - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b
         with:
-          go-version: "1.25"
+          go-version: "1.26"
 
       - name: Secret scan (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
@@ -206,7 +206,7 @@ jobs:
 
       - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           cache-dependency-path: daemon/go.sum
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
@@ -284,7 +284,7 @@ jobs:
 
       - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           cache-dependency-path: daemon/go.sum
 
       - name: Go vet and tests (native Windows)
