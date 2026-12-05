@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -159,10 +160,7 @@ func (c *Client) GetOrCreateFolder(ctx context.Context, name, parentID string) (
 		parentID = "root"
 	}
 
-	query := fmt.Sprintf(
-		"name='%s' and '%s' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false",
-		name, parentID,
-	)
+	query := folderQuery(name, parentID)
 
 	result, err := c.svc.Files.List().
 		Q(query).
@@ -201,7 +199,7 @@ func (c *Client) GetFileByNameInFolder(ctx context.Context, name, parentID strin
 	if parentID == "" {
 		parentID = "root"
 	}
-	query := fmt.Sprintf("name='%s' and '%s' in parents and mimeType!='application/vnd.google-apps.folder' and trashed=false", name, parentID)
+	query := nameInFolderQuery(name, parentID)
 
 	result, err := c.svc.Files.List().
 		Q(query).
@@ -247,4 +245,28 @@ func driveFileToFile(f *gdrive.File) *File {
 		MD5:      f.Md5Checksum,
 		Parents:  f.Parents,
 	}
+}
+
+// escapeDriveQueryLiteral escapes a user-controlled file or folder name for
+// use inside a single-quoted Drive query string. Drive uses backslash escapes
+// for single quotes and backslashes; without this, a name like O'Brien.txt
+// produces an invalid query instead of matching the real file.
+func escapeDriveQueryLiteral(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	return s
+}
+
+func folderQuery(name, parentID string) string {
+	return fmt.Sprintf(
+		"name='%s' and '%s' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false",
+		escapeDriveQueryLiteral(name), parentID,
+	)
+}
+
+func nameInFolderQuery(name, parentID string) string {
+	return fmt.Sprintf(
+		"name='%s' and '%s' in parents and mimeType!='application/vnd.google-apps.folder' and trashed=false",
+		escapeDriveQueryLiteral(name), parentID,
+	)
 }
