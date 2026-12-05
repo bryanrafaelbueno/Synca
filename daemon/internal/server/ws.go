@@ -21,14 +21,45 @@ import (
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
-		origin := r.Header.Get("Origin")
-		return origin == "" ||
-			origin == "tauri://localhost" ||
-			origin == "http://tauri.localhost" ||
-			origin == "https://tauri.localhost" ||
-			origin == "http://localhost:1420" ||
-			origin == "http://localhost:5173"
+		return allowedOrigin(r.Header.Get("Origin"))
 	},
+}
+
+// allowedOrigin is the explicit browser-origin allowlist for the bundled
+// Tauri webview and the two local development servers. An empty Origin is a
+// non-browser client (CLI, tests) and is allowed; a browser origin is never
+// wildcarded.
+func allowedOrigin(origin string) bool {
+	switch origin {
+	case "",
+		"tauri://localhost",
+		"http://tauri.localhost",
+		"https://tauri.localhost",
+		"http://localhost:1420",
+		"http://localhost:5173":
+		return true
+	default:
+		return false
+	}
+}
+
+// applyCORS writes the CORS response headers only for trusted origins. It
+// returns false after writing a 403 when a browser presents an untrusted
+// origin, so handlers must return immediately in that case.
+func applyCORS(w http.ResponseWriter, r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	if !allowedOrigin(origin) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Add("Vary", "Origin")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	return true
 }
 
 // SafeConn wraps a gorilla websocket connection with a mutex to ensure thread-safe writes.
@@ -81,9 +112,9 @@ func (s *WebSocketServer) Start(addr string) error {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	mux.HandleFunc("/account", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if !applyCORS(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(http.StatusOK)
