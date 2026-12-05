@@ -62,6 +62,15 @@ func applyCORS(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// clientWriter is the small subset of a websocket client used by the status
+// broadcaster. Keeping it as an interface makes the broadcast path testable
+// without a real network connection.
+type clientWriter interface {
+	WriteMessage(messageType int, data []byte) error
+	Close() error
+	RemoteAddr() net.Addr
+}
+
 // SafeConn wraps a gorilla websocket connection with a mutex to ensure thread-safe writes.
 type SafeConn struct {
 	conn *websocket.Conn
@@ -88,14 +97,14 @@ func (s *SafeConn) RemoteAddr() net.Addr {
 type WebSocketServer struct {
 	engine  *syncengine.Engine
 	mu      sync.Mutex
-	clients map[*SafeConn]struct{}
+	clients map[clientWriter]struct{}
 	cancel  context.CancelFunc
 }
 
 func NewWebSocketServer(engine *syncengine.Engine, cancel context.CancelFunc) *WebSocketServer {
 	s := &WebSocketServer{
 		engine:  engine,
-		clients: make(map[*SafeConn]struct{}),
+		clients: make(map[clientWriter]struct{}),
 		cancel:  cancel,
 	}
 	go s.broadcastLoop()
@@ -191,6 +200,7 @@ func (s *WebSocketServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		log.Error().Err(err).Msg("WS upgrade failed")
 		return
 	}
+	conn.SetReadLimit(64 * 1024)
 	sconn := &SafeConn{conn: conn}
 	defer sconn.Close()
 
@@ -349,16 +359,39 @@ func (s *WebSocketServer) broadcastLoop() {
 		if err != nil {
 			continue
 		}
+		s.broadcast(data)
+	}
+}
 
+// broadcast snapshots the client set under the server lock, then performs all
+// network writes after releasing it. A slow or disconnected client must not
+// block connection handling or other clients.
+func (s *WebSocketServer) broadcast(data []byte) {
+	s.mu.Lock()
+	clients := make([]clientWriter, 0, len(s.clients))
+	for client := range s.clients {
+		clients = append(clients, client)
+	}
+	s.mu.Unlock()
+
+	for _, client := range broadcastClients(clients, data) {
 		s.mu.Lock()
-		for sconn := range s.clients {
-			if err := sconn.WriteMessage(websocket.TextMessage, data); err != nil {
-				sconn.Close()
-				delete(s.clients, sconn)
-			}
-		}
+		delete(s.clients, client)
 		s.mu.Unlock()
 	}
+}
+
+// broadcastClients writes one message to every client and returns the clients
+// that failed, closing them first. It never takes the server lock.
+func broadcastClients(clients []clientWriter, data []byte) []clientWriter {
+	var failed []clientWriter
+	for _, client := range clients {
+		if err := client.WriteMessage(websocket.TextMessage, data); err != nil {
+			_ = client.Close()
+			failed = append(failed, client)
+		}
+	}
+	return failed
 }
 
 // PrintStatus connects to the daemon and prints status
