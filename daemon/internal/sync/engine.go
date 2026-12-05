@@ -155,9 +155,20 @@ type workItem struct {
 }
 
 const (
-	workerCount  = 4
-	pollInterval = 30 * time.Second
+	workerCount          = 4
+	pollInterval         = 30 * time.Second
+	maxRemoteFolderDepth = 100
+	folderMimeType       = "application/vnd.google-apps.folder"
+	googleAppsMimePrefix = "application/vnd.google-apps."
 )
+
+// remoteReader is the narrow Drive surface needed to pull a remote tree. It
+// keeps the download walk independent from the concrete Google API client and
+// makes the traversal testable with a fake.
+type remoteReader interface {
+	ListFiles(ctx context.Context, folderID string) ([]*drive.File, error)
+	DownloadFileVerified(ctx context.Context, fileID, destPath, expectedMD5 string, expectedSize int64) error
+}
 
 func NewEngine(cfg *config.Config) (*Engine, error) {
 	w, err := watcher.New()
@@ -609,7 +620,9 @@ func (e *Engine) pollRemote(ctx context.Context) {
 }
 
 // downloadRemoteFiles fetches files from Drive that are missing or outdated locally.
-// It walks the remote folder hierarchy corresponding to watchRoot.
+// It walks the remote folder hierarchy corresponding to watchRoot. If any
+// listing fails, the deletion pass is skipped so a partial listing can never
+// delete local data.
 func (e *Engine) downloadRemoteFiles(ctx context.Context, watchRoot string) {
 	// Find the remote folder ID that matches this watch root
 	e.mu.RLock()
@@ -625,111 +638,33 @@ func (e *Engine) downloadRemoteFiles(ctx context.Context, watchRoot string) {
 		remoteFolderID = id
 	}
 
-	remoteFiles, err := e.drive.ListFiles(ctx, remoteFolderID)
-	if err != nil {
-		e.RecordNetworkError(err)
-		log.Error().Err(err).Str("root", watchRoot).Msg("Failed to list remote files for download")
+	remotePaths := make(map[string]bool)
+	complete := e.downloadRemoteTree(
+		ctx, e.drive, watchRoot, watchRoot, remoteFolderID,
+		make(map[string]struct{}), 0, maxRemoteFolderDepth, remotePaths,
+	)
+	if !complete {
+		log.Warn().Str("root", watchRoot).Msg("Skipping remote deletion pass because the remote tree listing was incomplete")
 		return
 	}
-	e.ClearNetworkError()
 
-	for _, rf := range remoteFiles {
-		if ctx.Err() != nil {
-			return
-		}
-		// Skip folders for now (recursive download is a future enhancement)
-		if rf.MimeType == "application/vnd.google-apps.folder" {
-			continue
-		}
-
-		// Remote names are untrusted data: prove the destination stays
-		// inside the watch root before any local write.
-		localPath, err := SafeJoin(watchRoot, rf.Name)
-		if err != nil {
-			log.Warn().Err(err).Str("root", watchRoot).Str("name", rf.Name).Msg("Skipping remote file with unsafe name")
-			continue
-		}
-		if e.isIgnoredPath(localPath) {
-			e.forgetLocalPath(localPath)
-			continue
-		}
-
-		// Check if local copy is up to date
-		e.mu.RLock()
-		entry := e.files[localPath]
-		e.mu.RUnlock()
-
-		if entry != nil && entry.RemoteMD5 == rf.MD5 && entry.Status == StatusSynced {
-			continue // already in sync
-		}
-
-		// Check local file MD5
-		if localMD5, err := conflicts.MD5File(localPath); err == nil && localMD5 == rf.MD5 {
-			// Local file matches remote, just update state
-			e.mu.Lock()
-			e.files[localPath] = &FileEntry{
-				LocalPath:  localPath,
-				RemoteID:   rf.ID,
-				RemoteName: rf.Name,
-				Status:     StatusSynced,
-				LastSync:   time.Now(),
-				LocalMD5:   localMD5,
-				RemoteMD5:  rf.MD5,
-				Size:       rf.Size,
-			}
-			e.mu.Unlock()
-			e.broadcast()
-			continue
-		}
-
-		// Download the file
-		log.Info().Str("file", rf.Name).Str("dest", localPath).Msg("Downloading from Drive")
-		e.setStatus(localPath, StatusInitializing, "")
-
-		if err := e.drive.DownloadFileVerified(ctx, rf.ID, localPath, rf.MD5, rf.Size); err != nil {
-			e.RecordNetworkError(err)
-			log.Error().Err(err).Str("file", rf.Name).Msg("Download failed")
-			e.setStatus(localPath, StatusError, err.Error())
-			continue
-		}
-		e.ClearNetworkError()
-
-		var fileSize int64
-		if fi, err := os.Stat(localPath); err == nil {
-			fileSize = fi.Size()
-		}
-		localMD5, _ := conflicts.MD5File(localPath)
-
-		e.mu.Lock()
-		e.files[localPath] = &FileEntry{
-			LocalPath:  localPath,
-			RemoteID:   rf.ID,
-			RemoteName: rf.Name,
-			Status:     StatusSynced,
-			LastSync:   time.Now(),
-			LocalMD5:   localMD5,
-			RemoteMD5:  rf.MD5,
-			Size:       fileSize,
-		}
-		e.mu.Unlock()
-
-		log.Info().Str("file", rf.Name).Msg("Downloaded successfully")
-		e.broadcast()
-	}
-
-	// Handle remote deletions (sync local state to match remote)
-	remoteMap := make(map[string]bool)
-	for _, rf := range remoteFiles {
-		remoteMap[rf.Name] = true
-	}
-
+	// Handle remote deletions for files directly under the watch root. Nested
+	// files are left alone for now: deleting them safely needs an explicit
+	// tombstone, not just a missing entry in a partial traversal.
 	e.mu.RLock()
 	var localFilesToDelete []string
 	for localPath, entry := range e.files {
-		if filepath.Dir(localPath) == watchRoot {
-			if !remoteMap[entry.RemoteName] && entry.Status == StatusSynced && entry.RemoteID != "" {
-				localFilesToDelete = append(localFilesToDelete, localPath)
-			}
+		if entry == nil || entry.IsDir || entry.Status != StatusSynced || entry.RemoteID == "" {
+			continue
+		}
+		if filepath.Dir(localPath) != watchRoot {
+			continue
+		}
+		if e.isIgnoredPath(localPath) {
+			continue
+		}
+		if !remotePaths[localPath] {
+			localFilesToDelete = append(localFilesToDelete, localPath)
 		}
 	}
 	e.mu.RUnlock()
@@ -739,9 +674,160 @@ func (e *Engine) downloadRemoteFiles(ctx context.Context, watchRoot string) {
 		e.mu.Lock()
 		delete(e.files, localPath)
 		e.mu.Unlock()
-		os.Remove(localPath)
+		_ = os.Remove(localPath)
 		e.broadcast()
 	}
+}
+
+// downloadRemoteTree lists folderID and recursively mirrors files and folders
+// into localDir. It returns false when any part of the tree could not be
+// listed or fully traversed, allowing the caller to disable destructive
+// reconciliation for this pass.
+func (e *Engine) downloadRemoteTree(
+	ctx context.Context,
+	remote remoteReader,
+	watchRoot, localDir, folderID string,
+	visited map[string]struct{},
+	depth, maxDepth int,
+	remotePaths map[string]bool,
+) bool {
+	remoteFiles, err := remote.ListFiles(ctx, folderID)
+	if err != nil {
+		e.RecordNetworkError(err)
+		log.Error().Err(err).Str("root", watchRoot).Str("folder", folderID).Msg("Failed to list remote folder for download")
+		return false
+	}
+	e.ClearNetworkError()
+
+	complete := true
+	for _, rf := range remoteFiles {
+		if ctx.Err() != nil {
+			return false
+		}
+		if rf == nil {
+			continue
+		}
+
+		if rf.MimeType == folderMimeType {
+			localFolder, err := SafeJoin(localDir, rf.Name)
+			if err != nil {
+				log.Warn().Err(err).Str("root", watchRoot).Str("name", rf.Name).Msg("Skipping remote folder with unsafe name")
+				continue
+			}
+			if e.isIgnoredPath(localFolder) {
+				e.forgetLocalPath(localFolder)
+				continue
+			}
+			if depth >= maxDepth {
+				e.setStatusDir(localFolder, StatusError, "remote folder depth limit reached")
+				complete = false
+				continue
+			}
+			if rf.ID == "" {
+				continue
+			}
+			if _, seen := visited[rf.ID]; seen {
+				// Drive can expose a folder through more than one parent, and
+				// a corrupt response could contain a cycle. Stop this branch.
+				continue
+			}
+			if err := os.MkdirAll(localFolder, 0755); err != nil {
+				e.setStatusDir(localFolder, StatusError, err.Error())
+				complete = false
+				continue
+			}
+
+			visited[rf.ID] = struct{}{}
+			if !e.downloadRemoteTree(ctx, remote, watchRoot, localFolder, rf.ID, visited, depth+1, maxDepth, remotePaths) {
+				complete = false
+				e.setStatusDir(localFolder, StatusError, "failed to list remote folder")
+			} else {
+				e.setStatusDir(localFolder, StatusSynced, "")
+			}
+			delete(visited, rf.ID)
+			continue
+		}
+
+		localPath, err := SafeJoin(localDir, rf.Name)
+		if err != nil {
+			log.Warn().Err(err).Str("root", watchRoot).Str("name", rf.Name).Msg("Skipping remote file with unsafe name")
+			continue
+		}
+		// Record every remote path before any skip or failure. The deletion
+		// pass must never treat a file we could not download as deleted.
+		remotePaths[localPath] = true
+
+		if e.isIgnoredPath(localPath) {
+			e.forgetLocalPath(localPath)
+			continue
+		}
+		if strings.HasPrefix(rf.MimeType, googleAppsMimePrefix) {
+			e.setStatus(localPath, StatusError, "Google Docs/Sheets/Slides are not supported yet")
+			continue
+		}
+		e.downloadRemoteFile(ctx, remote, rf, localPath)
+	}
+	return complete
+}
+
+func (e *Engine) downloadRemoteFile(ctx context.Context, remote remoteReader, rf *drive.File, localPath string) {
+	e.mu.RLock()
+	entry := e.files[localPath]
+	e.mu.RUnlock()
+
+	if entry != nil && entry.RemoteMD5 == rf.MD5 && entry.Status == StatusSynced {
+		return
+	}
+
+	if localMD5, err := conflicts.MD5File(localPath); err == nil && localMD5 == rf.MD5 {
+		e.mu.Lock()
+		e.files[localPath] = &FileEntry{
+			LocalPath:  localPath,
+			RemoteID:   rf.ID,
+			RemoteName: rf.Name,
+			Status:     StatusSynced,
+			LastSync:   time.Now(),
+			LocalMD5:   localMD5,
+			RemoteMD5:  rf.MD5,
+			Size:       rf.Size,
+		}
+		e.mu.Unlock()
+		e.broadcast()
+		return
+	}
+
+	log.Info().Str("file", rf.Name).Str("dest", localPath).Msg("Downloading from Drive")
+	e.setStatus(localPath, StatusInitializing, "")
+
+	if err := remote.DownloadFileVerified(ctx, rf.ID, localPath, rf.MD5, rf.Size); err != nil {
+		e.RecordNetworkError(err)
+		log.Error().Err(err).Str("file", rf.Name).Msg("Download failed")
+		e.setStatus(localPath, StatusError, err.Error())
+		return
+	}
+	e.ClearNetworkError()
+
+	var fileSize int64
+	if fi, err := os.Stat(localPath); err == nil {
+		fileSize = fi.Size()
+	}
+	localMD5, _ := conflicts.MD5File(localPath)
+
+	e.mu.Lock()
+	e.files[localPath] = &FileEntry{
+		LocalPath:  localPath,
+		RemoteID:   rf.ID,
+		RemoteName: rf.Name,
+		Status:     StatusSynced,
+		LastSync:   time.Now(),
+		LocalMD5:   localMD5,
+		RemoteMD5:  rf.MD5,
+		Size:       fileSize,
+	}
+	e.mu.Unlock()
+
+	log.Info().Str("file", rf.Name).Msg("Downloaded successfully")
+	e.broadcast()
 }
 
 func (e *Engine) setStatus(localPath string, status FileStatus, errMsg string) {
