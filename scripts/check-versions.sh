@@ -41,6 +41,17 @@ if ! grep -q "Synca_${daemon_version}_x64-setup.exe" "$ROOT_DIR/Makefile"; then
   fail=1
 fi
 
+# The UI version labels are user-visible; they must not drift from the
+# release version either.
+for ui_file in \
+  "desktop/ui/components/Sidebar.tsx" \
+  "desktop/ui/components/SettingsPage.tsx"; do
+  if ! grep -q "v${daemon_version}" "$ROOT_DIR/${ui_file}"; then
+    echo "UI version label in ${ui_file} does not match version ${daemon_version}" >&2
+    fail=1
+  fi
+done
+
 if [ "${fail}" -ne 0 ]; then
   exit 1
 fi

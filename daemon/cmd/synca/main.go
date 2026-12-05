@@ -19,7 +19,7 @@ import (
 var rootCmd = &cobra.Command{
 	Use:     "synca",
 	Short:   "Synca — cloud sync daemon for Linux",
-	Version: "1.0.0",
+	Version: "1.0.1",
 }
 
 var daemonCmd = &cobra.Command{

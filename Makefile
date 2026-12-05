@@ -202,7 +202,7 @@ release-windows: daemon-windows
 	const fs = require('fs');\
 	const path = require('path');\
 	\
-	const file = 'desktop/src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Synca_1.0.0_x64-setup.exe';\
+	const file = 'desktop/src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Synca_1.0.1_x64-setup.exe';\
 	const outDir = 'releases/windows';\
 	\
 	fs.mkdirSync(outDir, { recursive: true });\

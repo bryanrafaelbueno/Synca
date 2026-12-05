@@ -1,6 +1,6 @@
 [package]
 name = "synca"
-version = "1.0.0"
+version = "1.0.1"
 description = "Synca desktop client (Tauri)"
 authors = ["Bryan Rafael <brthy467@gmail.com>"]
 license = ""
