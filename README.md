@@ -4,13 +4,13 @@
 
 <p align="center">
   <b>Google Drive file synchronization for Linux and Windows</b><br/>
-  Simple, lightweight, and open source — a free alternative to Insync
+  Simple, lightweight, and open source — your Google Drive folders, right on your desktop
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-Released-green"/>
   <img src="https://img.shields.io/badge/license-MIT-green"/>
-  <img src="https://img.shields.io/badge/go-1.22+-00ADD8"/>
+  <img src="https://img.shields.io/badge/go-1.26+-00ADD8"/>
   <img src="https://img.shields.io/badge/tauri-2.x-FFC131"/>
   <img src="https://img.shields.io/badge/platform-linux%20%7C%20windows-lightgrey"/>
   <img src="https://github.com/bryanrafaelbueno/synca/actions/workflows/ci.yml/badge.svg"/>
@@ -26,13 +26,25 @@ You can download ready-to-use builds for Linux and Windows without building from
 
 ---
 
+## 🎬 Demo
+
+<p align="center">
+  <a href="https://bryanrafaelbueno.github.io/Synca-website/assets/synca-demo.mp4">
+    <img src="https://bryanrafaelbueno.github.io/Synca-website/assets/synca-demo.gif" alt="20-second Synca demo" width="560"/>
+  </a>
+</p>
+
+A 20-second overview: pick a folder, sync it with Google Drive, and see storage, progress, and the last sync in the app. [Watch the MP4](https://bryanrafaelbueno.github.io/Synca-website/assets/synca-demo.mp4) · [Download v1.0.1](https://github.com/bryanrafaelbueno/Synca/releases/tag/v1.0.1)
+
+---
+
 ## ✨ What is Synca?
 
 **Synca** is a sync client that automatically connects your local folders to Google Drive.
 
 It runs silently in the background (daemon), detects file changes, and keeps everything synchronized in real time.
 
-💡 Ideal for anyone who wants something lightweight, open source, and without relying on paid solutions.
+💡 Ideal for anyone who wants their Drive folders available locally without a subscription, a browser tab, or a Synca account.
 
 ---
 
